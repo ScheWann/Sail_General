@@ -188,6 +188,10 @@ const DEFAULT_GAMMA = 20;
 // alone: fin length is exactly `meta.logNormalization.formula`. Gamma stays adjustable.
 const DEFAULT_LOG_GAMMA = 1;
 
+// Resolve a public/ asset against Vite's base path so fetches work both
+// locally and on GitHub Pages (base "/Sail_General/").
+const asset = (p: string) => `${import.meta.env.BASE_URL}${p.replace(/^\//, "")}`;
+
 const AVAILABLE_DATASETS: DatasetConfig[] = [
   {
     name: "Turbulence tracers",
@@ -1286,7 +1290,7 @@ export default function GlyphView3D() {
         const json: GlyphDataset = await res.json();
         let geometryJson: TractGeometry | null = null;
         if (dataset.geometryPath) {
-          const geometryRes = await fetch(dataset.geometryPath);
+          const geometryRes = await fetch(asset(dataset.geometryPath));
           if (!geometryRes.ok) throw new Error(`Geometry not found (${geometryRes.status})`);
           geometryJson = await geometryRes.json();
         }
