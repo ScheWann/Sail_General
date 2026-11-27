@@ -1,5 +1,6 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import type { ThreeEvent } from "@react-three/fiber";
 import { Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 
@@ -35,6 +36,9 @@ interface LogBounds {
 
 interface GlyphObject {
   objectId: number;
+  // Stable identifier from the producing notebook; `label` is the long, provenance-laden
+  // name and changes with the atlas verdict.
+  key?: string;
   label?: string;
   points: GlyphPoint[];
 }
@@ -140,6 +144,10 @@ interface DatasetConfig {
   defaultGamma?: number;
   // Initial camera placement and orbit axis; see `CameraSetup`.
   camera?: CameraSetup;
+  // Short hover-tooltip names keyed by `object.key`. Case-specific, so it lives on the
+  // dataset rather than in a table shared by every case; objects missing from it fall
+  // back to their exported label.
+  objectNames?: Record<string, string>;
 }
 
 // OrbitControls turns horizontal dragging into rotation about the camera's up vector.
@@ -187,6 +195,8 @@ const DEFAULT_GAMMA = 20;
 // The log encoding already carries magnitude in the value itself, so the default leaves it
 // alone: fin length is exactly `meta.logNormalization.formula`. Gamma stays adjustable.
 const DEFAULT_LOG_GAMMA = 1;
+// Opacity of the translucent bundle envelopes in the white-matter case.
+const DEFAULT_ENVELOPE_OPACITY = 0.16;
 
 // Resolve a public/ asset against Vite's base path so fetches work both
 // locally and on GitHub Pages (base "/Sail_General/").
@@ -209,6 +219,21 @@ const AVAILABLE_DATASETS: DatasetConfig[] = [
     defaultSampleCount: 8,
     defaultGamma: DEFAULT_GAMMA,
     camera: RAS_CAMERA,
+    // One pattern for every bundle: structure, then the segment or side that tells it
+    // apart. The callosal routes are named by the cortex they connect, since two of them
+    // share the same atlas best match (CCMid). The thalamus-precentral routes match no
+    // atlas bundle, so they are named by the ROIs they connect rather than given a tract
+    // name the data does not support.
+    objectNames: {
+      cc_forceps_minor: "Corpus callosum · frontal",
+      cc_body_motor: "Corpus callosum · motor",
+      cc_parietal: "Corpus callosum · parietal",
+      cc_forceps_major: "Corpus callosum · occipital",
+      cingulum_l: "Cingulum · left",
+      cingulum_r: "Cingulum · right",
+      thalamo_prec_l: "Thalamus–precentral · left",
+      thalamo_prec_r: "Thalamus–precentral · right",
+    },
   },
 ];
 
@@ -1135,6 +1160,23 @@ function AnimationDriver({
   return null;
 }
 
+// Bundle labels end in atlas-match notes -- "(atlas: CCMid)", "(approx.)", "(no atlas
+// match)" -- that are provenance, not part of the name. The tooltip shows the name only;
+// descriptive parentheticals such as "(motor/premotor)" are kept.
+function displayLabel(label: string): string {
+  return label
+    .replace(/\s*\((?:atlas:[^)]*|approx\.?|no atlas match)\)/gi, "")
+    .trim();
+}
+
+// Pointer handlers that drive the hover tooltip naming an object. Spread onto any
+// mesh or group that belongs to that object; empty for objects without a label.
+interface HoverHandlers {
+  onPointerOver?: (e: ThreeEvent<PointerEvent>) => void;
+  onPointerMove?: (e: ThreeEvent<PointerEvent>) => void;
+  onPointerOut?: (e: ThreeEvent<PointerEvent>) => void;
+}
+
 // Translucent bundle envelopes plus the brain-mask isosurface. The envelope is
 // the spatial extent the glyph's core path summarizes, so a tube is drawn only
 // for bundles whose glyph is currently visible.
@@ -1143,11 +1185,15 @@ function TractOverlay({
   transform,
   showContext,
   visibleObjectIds,
+  hoverHandlers,
+  envelopeOpacity = DEFAULT_ENVELOPE_OPACITY,
 }: {
   geometry: TractGeometry;
   transform: CoordinateTransform;
   showContext: boolean;
   visibleObjectIds: Set<number>;
+  hoverHandlers?: (objectId: number) => HoverHandlers;
+  envelopeOpacity?: number;
 }) {
   const contextGeometry = useMemo(
     () => makeSurfaceGeometry(geometry.context?.mesh, transform),
@@ -1208,14 +1254,16 @@ function TractOverlay({
         </mesh>
       )}
       {bundleGeometries.map(({ objectId, geometry: mesh }) =>
-        mesh && visibleObjectIds.has(objectId) ? (
-          <mesh key={objectId} geometry={mesh}>
+        // At zero opacity the envelope is not drawn at all, so it also stops catching
+        // hover events and the tooltip only answers to the glyph itself.
+        mesh && envelopeOpacity > 0 && visibleObjectIds.has(objectId) ? (
+          <mesh key={objectId} geometry={mesh} {...hoverHandlers?.(objectId)}>
             <meshStandardMaterial
               color="#7fd1c4"
               emissive="#7fd1c4"
               emissiveIntensity={0.12}
               transparent
-              opacity={0.16}
+              opacity={envelopeOpacity}
               roughness={0.55}
               metalness={0.05}
               side={THREE.DoubleSide}
@@ -1244,6 +1292,9 @@ export default function GlyphView3D() {
   );
   const [sampleCount, setSampleCount] = useState(DEFAULT_SAMPLE_COUNT);
   const [gamma, setGamma] = useState(DEFAULT_GAMMA);
+  const [envelopeOpacity, setEnvelopeOpacity] = useState(
+    DEFAULT_ENVELOPE_OPACITY,
+  );
   const [encoding, setEncoding] = useState<Encoding>("percentile");
   const [showTube] = useState(true);
   const [showLabels] = useState(false);
@@ -1313,6 +1364,7 @@ export default function GlyphView3D() {
           ),
         );
         setGamma(dataset.defaultGamma ?? DEFAULT_GAMMA);
+        setEnvelopeOpacity(DEFAULT_ENVELOPE_OPACITY);
         setEncoding("percentile");
         setShowContext(true);
         setSelectMode(false);
@@ -1388,6 +1440,7 @@ export default function GlyphView3D() {
 
   const tractGeometry = geometry;
 
+  const hasBundleEnvelopes = Boolean(tractGeometry?.bundles?.length);
   const hasContextMesh = Boolean(
     tractGeometry?.context?.mesh?.vertices?.length,
   );
@@ -1395,6 +1448,73 @@ export default function GlyphView3D() {
     () => new Set(visibleItems.map(({ object }) => object.objectId)),
     [visibleItems],
   );
+
+  // Hover tooltip naming the object under the pointer (the bundle name in the
+  // white-matter case). It is positioned and filled straight through the DOM: a
+  // React state update per pointer move would re-render the scene and rebuild every
+  // glyph's geometry.
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
+  const hoveredObjectIdRef = useRef<number | null>(null);
+
+  const objectLabels = useMemo(
+    () =>
+      new Map(
+        (data?.objects ?? []).flatMap((object): [number, string][] => {
+          const name =
+            (object.key && dataset.objectNames?.[object.key]) ||
+            (object.label && displayLabel(object.label));
+          return name ? [[object.objectId, name]] : [];
+        }),
+      ),
+    [data, dataset.objectNames],
+  );
+
+  const hideTooltip = useCallback(() => {
+    hoveredObjectIdRef.current = null;
+    if (tooltipRef.current) tooltipRef.current.style.display = "none";
+  }, []);
+
+  const hoverHandlers = useCallback(
+    (objectId: number): HoverHandlers => {
+      const label = objectLabels.get(objectId);
+      if (!label) return {};
+      const show = (e: ThreeEvent<PointerEvent>) => {
+        // Only the nearest object under the pointer names itself, so a glyph in front
+        // of another bundle's envelope is not overwritten by the one behind it.
+        e.stopPropagation();
+        const el = tooltipRef.current;
+        const viewport = viewportRef.current;
+        if (!el || !viewport) return;
+        const rect = viewport.getBoundingClientRect();
+        const x = e.nativeEvent.clientX - rect.left;
+        const y = e.nativeEvent.clientY - rect.top;
+        if (hoveredObjectIdRef.current !== objectId) {
+          hoveredObjectIdRef.current = objectId;
+          el.textContent = label;
+        }
+        el.style.display = "block";
+        // Flip to the left of the pointer near the right edge so it never clips.
+        const flip = x > rect.width - el.offsetWidth - 24;
+        el.style.left = `${flip ? x - el.offsetWidth - 12 : x + 14}px`;
+        el.style.top = `${y + 14}px`;
+      };
+      return {
+        onPointerOver: show,
+        onPointerMove: show,
+        onPointerOut: () => {
+          // Moving between two meshes of the same bundle, or into another bundle, may
+          // deliver this after the next object's pointerover; only clear our own label.
+          if (hoveredObjectIdRef.current === objectId) hideTooltip();
+        },
+      };
+    },
+    [objectLabels, hideTooltip],
+  );
+
+  // Objects unmount without a pointerout when the dataset changes or they are hidden.
+  useEffect(() => {
+    hideTooltip();
+  }, [visibleItems, hideTooltip]);
   // Sampling how many objects to draw is useful everywhere; picking individual ones out of
   // the scene is only offered where the dataset opts in.
   const supportsSampling = (data?.objects.length ?? 0) > 1;
@@ -1835,6 +1955,31 @@ export default function GlyphView3D() {
           </span>
         </label>
 
+        {/* Bundle envelope opacity — the translucent tube around each bundle */}
+        {hasBundleEnvelopes && (
+          <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            Envelope
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={envelopeOpacity}
+              onChange={(e) => setEnvelopeOpacity(Number(e.target.value))}
+              style={{ width: 120, accentColor: "#7fd1c4" }}
+            />
+            <span
+              style={{
+                width: 28,
+                textAlign: "right",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {envelopeOpacity.toFixed(2)}
+            </span>
+          </label>
+        )}
+
         {supportsAnimation && (
           <>
             <button
@@ -1927,7 +2072,7 @@ export default function GlyphView3D() {
             const isSelected = selectedObjectIds.has(object.objectId);
             const opacity = isSelected ? 0.42 : 1;
             return (
-              <group key={object.objectId}>
+              <group key={object.objectId} {...hoverHandlers(object.objectId)}>
                 <GlyphPipeline
                   nodes={nodes}
                   enabledChannelIndices={enabledChannelIndices}
@@ -1952,6 +2097,8 @@ export default function GlyphView3D() {
               transform={coordinateTransform}
               showContext={showContext}
               visibleObjectIds={visibleObjectIds}
+              hoverHandlers={hoverHandlers}
+              envelopeOpacity={envelopeOpacity}
             />
           )}
           <OrbitControls
@@ -1961,6 +2108,7 @@ export default function GlyphView3D() {
             enableRotate={!supportsSelection || !selectMode}
           />
         </Canvas>
+        <div ref={tooltipRef} style={objectTooltipStyle} />
         {supportsSelection && selectMode && (
           <div
             style={selectionLayerStyle}
@@ -2049,6 +2197,22 @@ function selectionBoxStyle(rect: SelectionRect): React.CSSProperties {
     pointerEvents: "none",
   };
 }
+
+const objectTooltipStyle: React.CSSProperties = {
+  display: "none",
+  position: "absolute",
+  zIndex: 7,
+  pointerEvents: "none",
+  background: "rgba(10, 25, 41, 0.92)",
+  color: "#e0e0e0",
+  border: "1px solid rgba(127, 209, 196, 0.55)",
+  borderRadius: 4,
+  padding: "4px 8px",
+  fontSize: 12,
+  lineHeight: 1.3,
+  whiteSpace: "nowrap",
+  boxShadow: "0 2px 6px rgba(0, 0, 0, 0.4)",
+};
 
 const endpointLabelStyle: React.CSSProperties = {
   display: "flex",
