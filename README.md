@@ -1,40 +1,47 @@
 # Sail: Reusable 3D Backbone Glyph
 
-This repository provides a reusable 3D Backbone Glyph component for **[Sail](https://github.com/ScheWann/Sail)**, designed to read many scalar signals *in place* on a 3D backbone in a single view.
+<div align="center">
+  <img src="Image/Glyph_Reuse_Combined.png" width="720" alt="3D Backbone Glyph"/>
+  <br/><br/>
+  <p>
+    <a href="https://github.com/ScheWann/Sail">Sail (main system)</a> ·
+    <a href="https://schewann.github.io/Sail_General/">Quick Start</a>
+  </p>
+</div>
 
-![3D Backbone Glyph](Image/Glyph_General.png)
+## Overview
 
-## What Data Is Demonstrated
+Many scientific datasets attach several scalar signals to points along a 3D curve, such as a particle trajectory or a vessel centerline. These signals are usually read from separate 1D plots, which loses the spatial context of the curve. This repository provides the **3D Backbone Glyph** from [Sail](https://github.com/ScheWann/Sail) as a standalone, reusable React component. It shows many signals *in place* on the 3D backbone, in a single view. Any dataset that follows the JSON format below can be rendered without changes to the code.
 
-This repository currently includes two integrated non-biology-related demo datasets, both rendered unchanged by the same glyph:
+## Glyph Encoding
 
-1. TURB-Lagr (Lagrangian turbulence)  
-	Source: https://smart-turb.roma2.infn.it
-- Built from a direct numerical simulation of homogeneous isotropic turbulence (`1024³`, `Re_λ = 2310`); the notebook lazily fetches a ~140 MB subset of `full_traj_tracers.h5`.
-- Backbone: a tracer particle's trajectory. Channels: `u_mag`, `a_mag`, `omega_mag`, `eps`, `vortex_fraction`, `helicity`.
-- Focus: show that a bead's *spatial* neighbours — not its trajectory-index neighbours — share glyph shape, so the field forms 3D domains.
+| Element | Encoding |
+| --- | --- |
+| **Backbone** | The 3D curve, rendered as a Catmull-Rom tube with start (`s`) and end (`e`) markers. |
+| **Fins** | One ribbon fin per channel at each bead. Fin length encodes the channel value, with optional `v^gamma` remapping. Each fin is oriented perpendicular to the backbone tangent. |
+| **Interaction** | Per-channel toggles, gamma remapping, tube and vessel-overlay toggles, and box-select to hide backbones. |
 
-2. Intracranial Aneurysm (CFD hemodynamics)  
-	Source: https://zenodo.org/records/19455127
-- Built from CFD hemodynamic fields on real Aneurisk geometry `C0099.vtp` plus its VMTK `centerlines.vtp` (DOI `10.5281/zenodo.19455127`, CC BY 4.0).
-- Backbone: the vessel centerline. Channels: `TAWSS`, `OSI`, `TAWSSG`, `Lambda2`, curvature, and related wall fields.
-- Focus: read multiple hemodynamic metrics along the artery, with the aneurysm sac highlighted, on the geometry rather than an arc-length plot.
+## Demo Datasets
 
-Glyph encoding overview:
+Two demo datasets from outside biology are included. The same glyph renders both, with no changes.
 
-- Backbone: the 3D curve itself (trajectory / centerline), rendered as a Catmull-Rom tube with labeled start `s` and end `e` markers.
-- Fins: at each bead, one ribbon fin per channel. Fin length encodes the channel value (optionally remapped as `v ^ gamma`); the fin polygon is oriented perpendicular to the backbone tangent.
-- Interaction: per-channel toggles, gamma remap, tube / vessel-overlay toggles, and box-select to hide backbones.
+### 1. TURB-Lagr: Lagrangian turbulence
 
-## Requirements For Using This Glyph
+- **Source:** [smart-turb.roma2.infn.it](https://smart-turb.roma2.infn.it). This is a direct numerical simulation of homogeneous isotropic turbulence (`1024³`, `Re_λ = 2310`). The demo uses a subset of about 140 MB from `full_traj_tracers.h5`.
+- **Backbone:** the trajectory of a tracer particle.
+- **Channels:** `u_mag`, `a_mag`, `omega_mag`, `eps`, `vortex_fraction`, `helicity`.
+- **What it shows:** beads that are neighbours in *space* share glyph shape, even when they are far apart along the trajectory. As a result, the flow field forms visible 3D domains.
 
-### 1. Runtime Requirements
+### 2. Intracranial aneurysm: CFD hemodynamics
 
-- Node.js 18+ (LTS recommended)
-- npm 9+
-- Dependencies: React 19, Three.js, and [`@react-three/fiber`](https://github.com/pmndrs/react-three-fiber) / `@react-three/drei`
+- **Source:** [Zenodo 10.5281/zenodo.19455127](https://zenodo.org/records/19455127), licensed CC BY 4.0. This dataset holds CFD hemodynamic fields on the real Aneurisk geometry `C0099.vtp`, together with its VMTK `centerlines.vtp`.
+- **Backbone:** the vessel centerline.
+- **Channels:** `TAWSS`, `OSI`, `TAWSSG`, `Lambda2`, curvature, and related wall fields.
+- **What it shows:** multiple hemodynamic metrics read along the artery on the geometry itself, instead of on an arc-length plot. The aneurysm sac is highlighted.
 
-Run locally:
+## Quick Start
+
+**Requirements:** Node.js 18+ (LTS recommended) and npm 9+.
 
 ```bash
 cd Frontend
@@ -42,15 +49,11 @@ npm install
 npm run dev
 ```
 
-### 2. Data Input Check
+**Main dependencies:** React 19, Three.js, [`@react-three/fiber`](https://github.com/pmndrs/react-three-fiber), and `@react-three/drei`.
 
-For data input, just check these files:
+## Data Format
 
-- Frontend/public/turb_glyph.json
-- Frontend/public/aneurysm_glyph.json
-- Frontend/src/GlyphView3D.tsx (see the `GlyphDataset` interface and `AVAILABLE_DATASETS`)
-
-If your data follows the same structure as those JSON files, it can be rendered directly by the glyph component:
+To render your own data, write it as JSON with this structure:
 
 ```jsonc
 {
@@ -63,26 +66,44 @@ If your data follows the same structure as those JSON files, it can be rendered 
 }
 ```
 
-Each notebook in [`Scripts/`](Scripts/) ends with an export cell that writes this JSON into `Frontend/public/`. To add a dataset, drop its JSON there and register it in `AVAILABLE_DATASETS`.
+- `channels` lists the signal names.
+- Each object is one backbone.
+- Each point is one bead. The length of its `values` array must equal the number of channels, and the values must be in the same order as `channels`.
 
-### 3. Minimal Usage Example
+For complete examples, see `Frontend/public/turb_glyph.json` and `Frontend/public/aneurysm_glyph.json`. The TypeScript schema is the `GlyphDataset` interface in `Frontend/src/GlyphView3D.tsx`.
+
+## Adding Your Own Dataset
+
+1. Export your data to the JSON format above.
+2. Put the file in `Frontend/public/`.
+3. Register it in `AVAILABLE_DATASETS` in `Frontend/src/GlyphView3D.tsx`.
+
+## Minimal Usage
+
+`GlyphView3D` loads every dataset registered in `AVAILABLE_DATASETS` from `Frontend/public/`:
 
 ```tsx
 import GlyphView3D from "./GlyphView3D";
 
-// GlyphView3D fetches the datasets registered in AVAILABLE_DATASETS
-// (e.g. /turb_glyph.json, /aneurysm_glyph.json) from Frontend/public.
 export default function Example() {
-	return (
-		<div style={{ width: "100vw", height: "100vh" }}>
-			<GlyphView3D />
-		</div>
-	);
+  return (
+    <div style={{ width: "100vw", height: "100vh" }}>
+      <GlyphView3D />
+    </div>
+  );
 }
 ```
 
-## Typical Use Cases
+## When to Use This Glyph
 
-- Reading multivariate signals in place on a 3D backbone, with no dimensionality reduction
-- Comparing spatial neighbours that belong to different curves in a shared 3D space
-- Analysis scenarios that need both the geometry and its per-node metrics in one glyph
+- You want to read multivariate signals in place on a 3D curve, without dimensionality reduction.
+- You want to compare spatial neighbours that belong to different curves in a shared 3D space.
+- Your analysis needs both the geometry and the metrics at each node in a single view.
+
+## Citation
+
+If you use this glyph, please cite the Sail paper (currently under review). See the [Sail repository](https://github.com/ScheWann/Sail#citation) for the BibTeX entry.
+
+## License
+
+MIT License. The demo datasets keep their original licenses. The aneurysm data is licensed CC BY 4.0.
