@@ -103,10 +103,6 @@ export default function Example() {
 - You want to compare spatial neighbours that belong to different curves in a shared 3D space.
 - Your analysis needs both the geometry and the values at each bead in a single view.
 
-## Citation
-
-If you use this encoding, please cite the Sail paper (currently under review). See the [Sail repository](https://github.com/ScheWann/Sail#citation) for the BibTeX entry.
-
 ## License
 
 MIT License. The demo datasets keep their original licenses. The aneurysm data is licensed CC BY 4.0.
